@@ -1,0 +1,82 @@
+name: Islamic Launcher 1.0.0 - build and verify
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Islamic-Launcher-1.0.0-GitHub-Source.zip
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact 1.0.0 source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '7a8aeaf1040c93027e05df9375204728041a6b69d7c05ee8e8fab9afea6a9d59  Islamic-Launcher-1.0.0-GitHub-Source.zip' | sha256sum -c -
+          unzip -t Islamic-Launcher-1.0.0-GitHub-Source.zip
+          mkdir -p project
+          unzip -q Islamic-Launcher-1.0.0-GitHub-Source.zip -d project
+          chmod +x project/gradlew
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 35
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build, unit tests, lint and verify certificate if signed
+        working-directory: project
+        shell: bash
+        env:
+          KEY_BACKUP_BASE64: ${{ secrets.ISLAMIC_LAUNCHER_KEYSTORE_BASE64 }}
+          ISLAMIC_LAUNCHER_STORE_PASSWORD: ${{ secrets.ISLAMIC_LAUNCHER_STORE_PASSWORD }}
+          ISLAMIC_LAUNCHER_KEY_PASSWORD: ${{ secrets.ISLAMIC_LAUNCHER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ../dist
+          if [[ -n "$KEY_BACKUP_BASE64" ]]; then
+            test -n "$ISLAMIC_LAUNCHER_STORE_PASSWORD"
+            test -n "$ISLAMIC_LAUNCHER_KEY_PASSWORD"
+            export ISLAMIC_LAUNCHER_KEYSTORE="$RUNNER_TEMP/islamic-launcher.p12"
+            trap 'rm -f "$ISLAMIC_LAUNCHER_KEYSTORE"' EXIT
+            printf '%s' "$KEY_BACKUP_BASE64" | base64 --decode > "$ISLAMIC_LAUNCHER_KEYSTORE"
+          fi
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease 2>&1 | tee ../dist/gradle-verification.log
+          if [[ -n "$KEY_BACKUP_BASE64" ]]; then
+            apk=app/build/outputs/apk/release/app-release.apk
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee ../dist/signature.txt
+            grep -iF 'bd6972e09815680361face87045b46800757aa0b08595ee1e2cfd926991f553a' ../dist/signature.txt
+            cp "$apk" ../dist/Islamic-Launcher-1.0.0.apk
+          else
+            cp app/build/outputs/apk/release/app-release-unsigned.apk ../dist/Islamic-Launcher-1.0.0-unsigned.apk
+            echo 'Unsigned verification build; not installable as an RC1 update.' > ../dist/signature.txt
+          fi
+          (cd ../dist && sha256sum ./*.apk > SHA256SUMS.txt)
+      - name: Upload APK after successful checks
+        uses: actions/upload-artifact@v4
+        with:
+          name: Islamic-Launcher-1.0.0-APK
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
+            dist/signature.txt
+          if-no-files-found: error
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Islamic-Launcher-1.0.0-verification
+          path: |
+            dist/gradle-verification.log
+            project/app/build/reports/
+            project/app/build/test-results/
+          if-no-files-found: warn
