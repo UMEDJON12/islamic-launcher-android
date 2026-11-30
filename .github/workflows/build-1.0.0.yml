@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - Islamic-Launcher-1.0.0-GitHub-Source.zip
+      - .github/workflows/build-1.0.0.yml
 
 permissions:
   contents: read
@@ -29,9 +30,26 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-      - name: Install Android SDK 35
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Use runner Android SDK 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          if [[ ! -f "$sdk/platforms/android-35/android.jar" || ! -x "$sdk/build-tools/35.0.0/apksigner" || ! -x "$sdk/build-tools/35.0.0/aapt2" ]]; then
+            manager="$(command -v sdkmanager || true)"
+            if [[ -z "$manager" ]]; then
+              manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+            fi
+            test -x "$manager"
+            "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          test -f "$sdk/platforms/android-35/android.jar"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
+          test -x "$sdk/build-tools/35.0.0/apksigner"
+          "$sdk/build-tools/35.0.0/aapt2" version
       - name: Build, unit tests, lint and verify certificate if signed
         working-directory: project
         shell: bash
