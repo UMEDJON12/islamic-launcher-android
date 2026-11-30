@@ -1,0 +1,45 @@
+name: RC1 checkpoint - Gradle verification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - Islamic-Launcher-CI-Source.zip
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and unpack checkpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '4634d54f0aba2d0ebd22d102a4e78c8d440bc1daf7999335720c84a201a6247d  Islamic-Launcher-CI-Source.zip' | sha256sum -c -
+          unzip -t Islamic-Launcher-CI-Source.zip
+          unzip -q Islamic-Launcher-CI-Source.zip
+          chmod +x Islamic-Launcher/gradlew
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify checkpoint (unsigned, not a release)
+        working-directory: Islamic-Launcher
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace :app:assembleRelease :app:testReleaseUnitTest :app:lintRelease 2>&1 | tee gradle-verification.log
+      - name: Save verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: RC1-checkpoint-verification
+          if-no-files-found: warn
+          path: |
+            Islamic-Launcher/gradle-verification.log
+            Islamic-Launcher/app/build/reports/
+            Islamic-Launcher/app/build/test-results/
